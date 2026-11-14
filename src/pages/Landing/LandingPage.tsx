@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../../shared/context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { LogIn, Sparkles, Book, Box, LayoutDashboard } from 'lucide-react';
+import { APP_VERSION } from '../../shared/constants';
 
 export function LandingPage() {
   const { user } = useAuth();
@@ -93,7 +94,7 @@ export function LandingPage() {
         initial={{ opacity: 0, y: -20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.8, ease: "easeOut" }}
-        className="relative z-50 flex items-center gap-4 px-8 py-3 cursor-default mb-8 sm:mb-12 mt-4 group"
+        className="relative z-50 flex items-center gap-3 sm:gap-4 px-8 py-3 cursor-default mb-8 sm:mb-12 mt-4 group"
       >
         <div className="relative">
           <img 
@@ -102,9 +103,14 @@ export function LandingPage() {
             className="w-10 h-10 sm:w-12 sm:h-12 object-contain relative"
           />
         </div>
-        <span className="text-xl sm:text-2xl font-black tracking-[0.2em] uppercase text-text-main">
-          Kura<span className="text-accent-soft">Dex</span>
-        </span>
+        <div className="flex flex-row md:flex-col items-baseline md:items-start gap-2 md:gap-0.5">
+          <h1 className="text-xl sm:text-2xl font-black tracking-[0.2em] uppercase text-text-main leading-none">
+            Kura<span className="text-accent-soft">Dex</span>
+          </h1>
+          <span className="text-[10px] font-mono font-bold tracking-[0.2em] text-text-muted/70 leading-none">
+            {APP_VERSION}
+          </span>
+        </div>
       </motion.div>
 
       <div className="max-w-3xl w-full text-center space-y-8 sm:space-y-16 flex-1 flex flex-col justify-center">

@@ -3,6 +3,7 @@ import { User, Settings, LogOut, LayoutDashboard, Library, Clock, Shield, Users 
 import { cn } from '../../../shared/utils/utils';
 import { motion } from 'motion/react';
 import { useAuth } from '../../../shared/context/AuthContext';
+import { APP_VERSION } from '../../../shared/constants';
 
 interface SidebarProps {
   user: any;
@@ -25,9 +26,14 @@ export function Sidebar({ user, logout, navItems }: SidebarProps) {
               className="w-full h-full object-contain"
             />
           </div>
-          <h1 className="text-2xl font-black text-text-main tracking-tighter uppercase italic">
-            Kura<span className="text-accent-soft">Dex</span>
-          </h1>
+          <div className="flex flex-row md:flex-col items-baseline md:items-start gap-1.5 md:gap-0.5">
+            <h1 className="text-2xl font-black text-text-main tracking-tighter uppercase italic leading-none">
+              Kura<span className="text-accent-soft">Dex</span>
+            </h1>
+            <span className="text-[10px] font-mono font-bold tracking-[0.2em] text-text-muted/70 leading-none">
+              {APP_VERSION}
+            </span>
+          </div>
         </div>
       </div>
 

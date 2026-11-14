@@ -3,6 +3,7 @@ import { User, LogOut, Settings, X, Users, Shield } from 'lucide-react';
 import { cn } from '../../../shared/utils/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import { useAuth } from '../../../shared/context/AuthContext';
+import { APP_VERSION } from '../../../shared/constants';
 
 interface MobileNavigationProps {
   user: any;
@@ -34,9 +35,14 @@ export function MobileNavigation({
               className="w-full h-full object-contain"
             />
           </div>
-          <h1 className="text-base font-black text-text-main tracking-tighter uppercase italic">
-            Kura<span className="text-accent-soft">Dex</span>
-          </h1>
+          <div className="flex flex-row md:flex-col items-baseline md:items-start gap-1.5 md:gap-0.5">
+            <h1 className="text-base font-black text-text-main tracking-tighter uppercase italic leading-none">
+              Kura<span className="text-accent-soft">Dex</span>
+            </h1>
+            <span className="text-[9px] font-mono font-bold tracking-wider text-text-muted/70 leading-none">
+              {APP_VERSION}
+            </span>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <button 

@@ -4,6 +4,7 @@ import { motion } from 'motion/react';
 import { useAuth } from '../../shared/context/AuthContext';
 import { Eye, EyeOff, Lock, User, Sparkles, AlertCircle, ArrowLeft } from 'lucide-react';
 import { LoadingSpinner } from '../../shared/components/Loading';
+import { APP_VERSION } from '../../shared/constants';
 
 export function RegisterPage() {
   const { user, login, registerWithCredentials } = useAuth();
@@ -125,9 +126,14 @@ export function RegisterPage() {
               alt="KuraDex"
               className="w-10 h-10 object-contain group-hover:rotate-6 transition-transform"
             />
-            <span className="text-xl font-black tracking-[0.2em] uppercase text-text-main">
-              Kura<span className="text-accent-soft">Dex</span>
-            </span>
+            <div className="flex flex-row md:flex-col items-baseline md:items-start gap-2 md:gap-0.5">
+              <h1 className="text-xl font-black tracking-[0.2em] uppercase text-text-main leading-none">
+                Kura<span className="text-accent-soft">Dex</span>
+              </h1>
+              <span className="text-[10px] font-mono font-bold tracking-[0.2em] text-text-muted/70 leading-none">
+                {APP_VERSION}
+              </span>
+            </div>
           </Link>
           <h1 className="text-xl sm:text-2xl font-black text-text-main uppercase tracking-tight">
             Register

@@ -98,55 +98,12 @@ export function AdministrationPage() {
           console.warn('Notice loading accounts collection in admin:', err);
         }
 
-        // 3. Fallback: Include any registered accounts cached locally
-        try {
-          const localAccounts = JSON.parse(localStorage.getItem('kuradex_local_accounts') || '{}');
-          Object.values(localAccounts).forEach((acc: any) => {
-            if (!acc || !acc.username) return;
-            const effectiveId = acc.userId || `u_${acc.username}`;
-            if (!usersMap.has(effectiveId)) {
-              usersMap.set(effectiveId, {
-                id: effectiveId,
-                userId: effectiveId,
-                username: acc.username,
-                displayName: acc.displayName || acc.displayUsername || acc.username,
-                email: `${acc.username}@kuradex.internal`,
-                photoURL: null,
-                createdAt: acc.createdAt,
-                isCustomAccount: true,
-              });
-            }
-          });
-        } catch {
-          // ignore
-        }
-
-        // 4. Ensure current logged-in admin / Google user email is populated and saved
-        if (user?.uid) {
-          if (usersMap.has(user.uid)) {
-            const currentRecord = usersMap.get(user.uid);
-            if (!currentRecord.email && user.email) {
-              currentRecord.email = user.email;
-              // Self-heal Firestore document with user's verified Google email
-              setDoc(doc(db, 'users', user.uid), { email: user.email }, { merge: true }).catch(() => {});
-            }
-          } else {
-            usersMap.set(user.uid, {
-              id: user.uid,
-              userId: user.uid,
-              displayName: user.displayName || 'Administrator',
-              email: user.email || null,
-              photoURL: user.photoURL || null,
-              createdAt: new Date().toISOString(),
-            });
-            if (user.email) {
-              setDoc(doc(db, 'users', user.uid), {
-                userId: user.uid,
-                displayName: user.displayName || 'Administrator',
-                email: user.email,
-                photoURL: user.photoURL || null,
-              }, { merge: true }).catch(() => {});
-            }
+        // 3. Self-heal email on current user's DB record if missing
+        if (user?.uid && usersMap.has(user.uid)) {
+          const currentRecord = usersMap.get(user.uid);
+          if (!currentRecord.email && user.email) {
+            currentRecord.email = user.email;
+            setDoc(doc(db, 'users', user.uid), { email: user.email }, { merge: true }).catch(() => {});
           }
         }
 
