@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { collection, addDoc, updateDoc, deleteDoc, doc, query, where, onSnapshot, getDocs, serverTimestamp } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../../shared/services/firebase';
+import { canUseCloudFirestore, db, handleFirestoreError, OperationType } from '../../shared/services/firebase';
 import { useAuth } from '../../shared/context/AuthContext';
 import { LoadingSpinner } from '../../shared/components/Loading';
 import { uploadImage } from '../../shared/services/cloudinary';
@@ -78,7 +78,7 @@ export function ActionFiguresPage() {
     if (!user) return;
     setInitialLoading(true);
 
-    if (!auth.currentUser) {
+    if (!canUseCloudFirestore(user)) {
       try {
         const localData = JSON.parse(localStorage.getItem('kuradex_figures_' + user.uid) || '[]');
         setFigures(localData);
@@ -113,7 +113,7 @@ export function ActionFiguresPage() {
   useEffect(() => {
     const fetchSuggestions = async () => {
       if (isModalOpen) {
-        if (!auth.currentUser) {
+        if (!canUseCloudFirestore(user)) {
           try {
             const localData = JSON.parse(localStorage.getItem('kuradex_figures_' + user?.uid) || '[]');
             const uniqueMakers = Array.from(new Set(localData.map((f: any) => f.maker?.trim()))).filter(Boolean);
@@ -226,7 +226,7 @@ export function ActionFiguresPage() {
     if (!figureToDelete) return;
     setLoading(true);
     try {
-      if (auth.currentUser) {
+      if (canUseCloudFirestore(user)) {
         await deleteDoc(doc(db, 'actionFigures', figureToDelete.id))
           .catch(err => { handleFirestoreError(err, OperationType.DELETE, `actionFigures/${figureToDelete.id}`); throw err; });
       }
@@ -278,10 +278,10 @@ export function ActionFiguresPage() {
         isLost: data.isLost || false,
         description: data.description || '',
         imageUrls: finalImageUrls,
-        createdAt: editingFigure ? editingFigure.createdAt : (auth.currentUser ? serverTimestamp() : new Date().toISOString()),
+        createdAt: editingFigure ? editingFigure.createdAt : (canUseCloudFirestore(user) ? serverTimestamp() : new Date().toISOString()),
       };
 
-      if (auth.currentUser) {
+      if (canUseCloudFirestore(user)) {
         if (editingFigure) {
           await updateDoc(doc(db, 'actionFigures', editingFigure.id), figureData)
             .catch(err => { handleFirestoreError(err, OperationType.UPDATE, `actionFigures/${editingFigure.id}`); throw err; });

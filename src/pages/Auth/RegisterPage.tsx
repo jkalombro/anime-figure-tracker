@@ -64,11 +64,13 @@ export function RegisterPage() {
       navigate('/dashboard', { replace: true });
     } catch (err: any) {
       const rawMessage = err?.message || '';
-      if (
+      if (rawMessage.startsWith('Cross-device registration')) {
+        setError(rawMessage);
+      } else if (
         rawMessage.includes('Missing or insufficient permissions') ||
         rawMessage.toLowerCase().includes('permission')
       ) {
-        setError('Failed to create account. Please try again.');
+        setError('Unable to save account to the cloud database. Please enable Email/Password sign-in in Firebase Authentication or update Firestore security rules.');
       } else {
         setError(rawMessage || 'Failed to create account. Please try again.');
       }

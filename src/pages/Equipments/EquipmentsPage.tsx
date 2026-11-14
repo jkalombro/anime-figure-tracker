@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { collection, addDoc, updateDoc, deleteDoc, doc, query, where, onSnapshot, serverTimestamp } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../../shared/services/firebase';
+import { canUseCloudFirestore, db, handleFirestoreError, OperationType } from '../../shared/services/firebase';
 import { useAuth } from '../../shared/context/AuthContext';
 import { LoadingSpinner } from '../../shared/components/Loading';
 import { AddItemButton } from '../../shared/components/AddItemButton.tsx';
@@ -29,7 +29,7 @@ export function EquipmentsPage() {
     if (!user) return;
     setInitialLoading(true);
 
-    if (!auth.currentUser) {
+    if (!canUseCloudFirestore(user)) {
       try {
         const localData = JSON.parse(localStorage.getItem('kuradex_equipments_' + user.uid) || '[]');
         setEquipments(localData);
@@ -73,10 +73,10 @@ export function EquipmentsPage() {
         userId: user.uid,
         description: data.description,
         totalPrice: data.totalPrice !== null ? Number(data.totalPrice) : 0,
-        createdAt: editingEquipment ? editingEquipment.createdAt : (auth.currentUser ? serverTimestamp() : new Date().toISOString()),
+        createdAt: editingEquipment ? editingEquipment.createdAt : (canUseCloudFirestore(user) ? serverTimestamp() : new Date().toISOString()),
       };
 
-      if (auth.currentUser) {
+      if (canUseCloudFirestore(user)) {
         if (editingEquipment) {
           await updateDoc(doc(db, 'equipments', editingEquipment.id), equipData)
             .catch(err => { handleFirestoreError(err, OperationType.UPDATE, `equipments/${editingEquipment.id}`); throw err; });
@@ -116,7 +116,7 @@ export function EquipmentsPage() {
     if (!equipToDelete) return;
     setLoading(true);
     try {
-      if (auth.currentUser) {
+      if (canUseCloudFirestore(user)) {
         await deleteDoc(doc(db, 'equipments', equipToDelete.id))
           .catch(err => { handleFirestoreError(err, OperationType.DELETE, `equipments/${equipToDelete.id}`); throw err; });
       }

@@ -1,8 +1,18 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, User, signInWithPopup, signOut, updateProfile, signInAnonymously } from 'firebase/auth';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import {
+  onAuthStateChanged,
+  User,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+} from 'firebase/auth';
 import { auth, googleProvider, db } from '../services/firebase';
-import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { generateSalt, hashPassword, verifyPassword } from '../utils/crypto';
+
+const INTERNAL_EMAIL_DOMAIN = '@kuradex.internal';
 
 export interface AppUser {
   uid: string;
@@ -12,6 +22,7 @@ export interface AppUser {
   emailVerified?: boolean;
   username?: string;
   isCustomAuth?: boolean;
+  cloudFirestoreVerified?: boolean;
 }
 
 interface AuthContextType {
@@ -27,9 +38,24 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function isPermissionError(err: any): boolean {
+  const code = err?.code || '';
+  const msg = (err?.message || '').toLowerCase();
+  return code === 'permission-denied' || msg.includes('missing or insufficient permissions') || msg.includes('permission');
+}
+
+function isInternalEmail(email?: string | null): boolean {
+  return Boolean(email && email.toLowerCase().endsWith(INTERNAL_EMAIL_DOMAIN));
+}
+
+function extractUsernameFromInternalEmail(email: string): string {
+  return email.slice(0, -INTERNAL_EMAIL_DOMAIN.length).toLowerCase();
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | AppUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const pendingCustomProfileRef = useRef<{ username: string; displayName?: string } | null>(null);
 
   useEffect(() => {
     let customUserLoaded = false;
@@ -57,7 +83,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               const parsed = JSON.parse(cached);
               const customUser: AppUser = {
                 ...parsed,
-                uid: firebaseUser.uid,
+                // Never overwrite an account's persistent userId with an ephemeral anonymous UID
+                uid: parsed.uid || firebaseUser.uid,
               };
               localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
               setUser(customUser);
@@ -69,12 +96,69 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
+        // Handle custom username/password accounts authenticated via Firebase Auth
+        if (isInternalEmail(firebaseUser.email)) {
+          const pending = pendingCustomProfileRef.current;
+          const username = pending?.username || extractUsernameFromInternalEmail(firebaseUser.email!);
+          let resolvedDisplayName = pending?.displayName || firebaseUser.displayName || username;
+          let resolvedPhotoURL = firebaseUser.photoURL || null;
+
+          try {
+            const userRef = doc(db, 'users', firebaseUser.uid);
+            const userDoc = await getDoc(userRef);
+
+            if (!userDoc.exists()) {
+              await setDoc(userRef, {
+                userId: firebaseUser.uid,
+                displayName: resolvedDisplayName,
+                username,
+                email: firebaseUser.email,
+                photoURL: resolvedPhotoURL,
+                createdAt: serverTimestamp(),
+                lastLoginAt: serverTimestamp(),
+              }, { merge: true });
+            } else {
+              const existingData = userDoc.data();
+              if (existingData?.displayName && !pending?.displayName) {
+                resolvedDisplayName = existingData.displayName;
+              }
+              if (existingData?.photoURL) {
+                resolvedPhotoURL = existingData.photoURL;
+              }
+              await setDoc(userRef, {
+                userId: firebaseUser.uid,
+                username: existingData?.username || username,
+                email: existingData?.email || firebaseUser.email,
+                displayName: resolvedDisplayName,
+                lastLoginAt: serverTimestamp(),
+              }, { merge: true });
+            }
+          } catch (e) {
+            console.warn('Could not sync custom user profile to Firestore:', e);
+          }
+
+          const customUser: AppUser = {
+            uid: firebaseUser.uid,
+            displayName: resolvedDisplayName,
+            photoURL: resolvedPhotoURL,
+            email: firebaseUser.email,
+            emailVerified: true,
+            username,
+            isCustomAuth: true,
+            cloudFirestoreVerified: true,
+          };
+          localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
+          setUser(customUser);
+          setLoading(false);
+          return;
+        }
+
+        // Standard Google / external Firebase Auth user
         localStorage.removeItem('kuradex_custom_auth');
-        // Sync user profile including email and avatar
         try {
           const userRef = doc(db, 'users', firebaseUser.uid);
           const userDoc = await getDoc(userRef);
-          
+
           if (!userDoc.exists()) {
             await setDoc(userRef, {
               userId: firebaseUser.uid,
@@ -85,7 +169,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               lastLoginAt: serverTimestamp(),
             });
           } else {
-            // Ensure email and profile data are backfilled if previously omitted
             const existingData = userDoc.data();
             const updates: Record<string, any> = {};
             if (firebaseUser.email && existingData?.email !== firebaseUser.email) {
@@ -125,6 +208,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return unsubscribe;
   }, []);
 
+  const migrateLegacyLocalDataToCloud = async (oldUid: string, newUid: string) => {
+    if (!oldUid) return;
+    const collectionsToMigrate: { storageKey: string; collectionName: string }[] = [
+      { storageKey: `kuradex_figures_${oldUid}`, collectionName: 'actionFigures' },
+      { storageKey: `kuradex_preorders_${oldUid}`, collectionName: 'preorders' },
+      { storageKey: `kuradex_equipments_${oldUid}`, collectionName: 'equipments' },
+      { storageKey: `kuradex_showcases_${oldUid}`, collectionName: 'showcases' },
+    ];
+
+    for (const { storageKey, collectionName } of collectionsToMigrate) {
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (!raw) continue;
+        const items = JSON.parse(raw);
+        if (!Array.isArray(items) || items.length === 0) continue;
+
+        for (const item of items) {
+          const { id: _localId, ...rest } = item;
+          await addDoc(collection(db, collectionName), {
+            ...rest,
+            userId: newUid,
+            createdAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        console.warn(`Legacy migration notice for ${collectionName}:`, err);
+      }
+    }
+  };
+
   const login = async () => {
     try {
       localStorage.removeItem('kuradex_custom_auth');
@@ -148,9 +261,67 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       throw new Error('Please enter both username and password.');
     }
 
-    let accountData: any = null;
+    const syntheticEmail = `${cleanUsername}${INTERNAL_EMAIL_DOMAIN}`;
+    pendingCustomProfileRef.current = { username: cleanUsername };
 
-    // Try reading from Firestore accounts
+    // 1. Primary path: Firebase Auth Email/Password (works across all devices & standard Firestore rules)
+    let emailAuthDisabled = false;
+    try {
+      const cred = await signInWithEmailAndPassword(auth, syntheticEmail, password);
+      const firebaseUser = cred.user;
+
+      let profileDisplayName = firebaseUser.displayName || cleanUsername;
+      let profilePhotoURL = firebaseUser.photoURL || null;
+
+      try {
+        const userRef = doc(db, 'users', firebaseUser.uid);
+        const userSnap = await getDoc(userRef);
+        if (userSnap.exists()) {
+          const udata = userSnap.data();
+          if (udata.displayName) profileDisplayName = udata.displayName;
+          if (udata.photoURL) profilePhotoURL = udata.photoURL;
+        }
+        await setDoc(userRef, {
+          userId: firebaseUser.uid,
+          displayName: profileDisplayName,
+          username: cleanUsername,
+          email: syntheticEmail,
+          photoURL: profilePhotoURL,
+          lastLoginAt: serverTimestamp(),
+        }, { merge: true });
+      } catch (err) {
+        console.warn('Firestore user profile sync notice on login:', err);
+      }
+
+      const customUser: AppUser = {
+        uid: firebaseUser.uid,
+        displayName: profileDisplayName,
+        photoURL: profilePhotoURL,
+        email: syntheticEmail,
+        emailVerified: true,
+        username: cleanUsername,
+        isCustomAuth: true,
+        cloudFirestoreVerified: true,
+      };
+      localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
+      setUser(customUser);
+      pendingCustomProfileRef.current = null;
+      return;
+    } catch (authErr: any) {
+      pendingCustomProfileRef.current = null;
+      const code = authErr?.code || '';
+      if (code === 'auth/too-many-requests') {
+        throw new Error('Too many failed login attempts. Please wait a moment and try again.');
+      }
+      if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+        emailAuthDisabled = true;
+      }
+    }
+
+    // 2. Fallback path: Direct Firestore 'accounts' collection lookup
+    let accountData: any = null;
+    let firestorePermissionBlocked = false;
+
     try {
       const accountRef = doc(db, 'accounts', cleanUsername);
       const accountSnap = await getDoc(accountRef);
@@ -158,94 +329,206 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         accountData = accountSnap.data();
       }
     } catch (err: any) {
+      if (isPermissionError(err)) {
+        firestorePermissionBlocked = true;
+      }
       console.warn('Firestore account lookup notice:', err?.message || err);
     }
 
-    // Fall back to local accounts storage if Firestore read was restricted or account not in cloud
-    if (!accountData) {
-      try {
-        const localAccounts = JSON.parse(localStorage.getItem('kuradex_local_accounts') || '{}');
-        if (localAccounts[cleanUsername]) {
-          accountData = localAccounts[cleanUsername];
-        }
-      } catch {
-        // ignore
-      }
-    }
-
-    // If account still doesn't exist, treat as invalid credentials
-    if (!accountData || !accountData.salt || !accountData.passwordHash) {
-      throw new Error('Invalid username or password.');
-    }
-
-    try {
-      const isValid = await verifyPassword(password, accountData.salt, accountData.passwordHash);
+    if (accountData && accountData.salt && accountData.passwordHash) {
+      const isValid = await verifyPassword(password, accountData.salt, accountData.passwordHash).catch(() => false);
       if (!isValid) {
         throw new Error('Invalid username or password.');
       }
-    } catch (err: any) {
-      if (err?.message === 'Invalid username or password.') {
-        throw err;
+
+      // If Firebase Auth Email/Password is enabled, promote/link this legacy Firestore account so it gets a real Auth session
+      if (!emailAuthDisabled) {
+        try {
+          pendingCustomProfileRef.current = {
+            username: cleanUsername,
+            displayName: accountData.displayName || accountData.displayUsername || cleanUsername,
+          };
+          const cred = await createUserWithEmailAndPassword(auth, syntheticEmail, password);
+          const displayName = accountData.displayName || accountData.displayUsername || cleanUsername;
+          await updateProfile(cred.user, { displayName });
+          await setDoc(doc(db, 'users', cred.user.uid), {
+            userId: cred.user.uid,
+            displayName,
+            username: cleanUsername,
+            email: syntheticEmail,
+            photoURL: null,
+            createdAt: accountData.createdAt || serverTimestamp(),
+            lastLoginAt: serverTimestamp(),
+          }, { merge: true });
+          if (accountData.userId && accountData.userId !== cred.user.uid) {
+            await migrateLegacyLocalDataToCloud(accountData.userId, cred.user.uid);
+          }
+          await setDoc(doc(db, 'accounts', cleanUsername), { userId: cred.user.uid }, { merge: true }).catch(() => {});
+
+          const customUser: AppUser = {
+            uid: cred.user.uid,
+            displayName,
+            photoURL: null,
+            email: syntheticEmail,
+            emailVerified: true,
+            username: cleanUsername,
+            isCustomAuth: true,
+            cloudFirestoreVerified: true,
+          };
+          localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
+          setUser(customUser);
+          pendingCustomProfileRef.current = null;
+          return;
+        } catch {
+          pendingCustomProfileRef.current = null;
+          // Fall through to using Firestore-verified account directly
+        }
       }
-      throw new Error('Invalid username or password.');
-    }
 
-    // Try reading the associated user doc to get latest displayName/photoURL if updated
-    let profileDisplayName = accountData.displayName || accountData.displayUsername || cleanUsername;
-    let profilePhotoURL = null;
+      let profileDisplayName = accountData.displayName || accountData.displayUsername || cleanUsername;
+      let profilePhotoURL = null;
+      const persistentUid = accountData.userId || `u_${cleanUsername}`;
 
-    try {
-      if (accountData.userId) {
-        const userRef = doc(db, 'users', accountData.userId);
+      try {
+        const userRef = doc(db, 'users', persistentUid);
         const userSnap = await getDoc(userRef);
         if (userSnap.exists()) {
           const udata = userSnap.data();
           if (udata.displayName) profileDisplayName = udata.displayName;
           if (udata.photoURL) profilePhotoURL = udata.photoURL;
-          if (!udata.email || !udata.username) {
-            await setDoc(userRef, {
-              email: `${cleanUsername}@kuradex.internal`,
-              username: cleanUsername,
-            }, { merge: true });
-          }
-        } else {
-          await setDoc(userRef, {
-            userId: accountData.userId,
-            displayName: profileDisplayName,
+        }
+        await setDoc(userRef, {
+          userId: persistentUid,
+          displayName: profileDisplayName,
+          username: cleanUsername,
+          email: syntheticEmail,
+          photoURL: profilePhotoURL,
+          lastLoginAt: serverTimestamp(),
+        }, { merge: true });
+      } catch {
+        // Ignore non-critical profile update failure
+      }
+
+      const customUser: AppUser = {
+        uid: persistentUid,
+        displayName: profileDisplayName,
+        photoURL: profilePhotoURL,
+        email: syntheticEmail,
+        emailVerified: true,
+        username: cleanUsername,
+        isCustomAuth: true,
+        cloudFirestoreVerified: true,
+      };
+      localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
+      setUser(customUser);
+      return;
+    }
+
+    // 3. Check if a legacy device-local account exists from earlier local fallback and try migrating it to cloud
+    let localAccountData: any = null;
+    try {
+      const localAccounts = JSON.parse(localStorage.getItem('kuradex_local_accounts') || '{}');
+      if (localAccounts[cleanUsername]) {
+        localAccountData = localAccounts[cleanUsername];
+      }
+    } catch {
+      // ignore
+    }
+
+    if (localAccountData && localAccountData.salt && localAccountData.passwordHash) {
+      const isValid = await verifyPassword(password, localAccountData.salt, localAccountData.passwordHash).catch(() => false);
+      if (!isValid) {
+        throw new Error('Invalid username or password.');
+      }
+
+      const displayName = localAccountData.displayName || localAccountData.displayUsername || cleanUsername;
+
+      if (!emailAuthDisabled) {
+        try {
+          pendingCustomProfileRef.current = { username: cleanUsername, displayName };
+          const cred = await createUserWithEmailAndPassword(auth, syntheticEmail, password);
+          await updateProfile(cred.user, { displayName });
+          await setDoc(doc(db, 'users', cred.user.uid), {
+            userId: cred.user.uid,
+            displayName,
             username: cleanUsername,
-            email: `${cleanUsername}@kuradex.internal`,
+            email: syntheticEmail,
+            photoURL: null,
+            createdAt: serverTimestamp(),
+            lastLoginAt: serverTimestamp(),
+          }, { merge: true });
+          await setDoc(doc(db, 'accounts', cleanUsername), {
+            ...localAccountData,
+            userId: cred.user.uid,
+            createdAt: serverTimestamp(),
+          }).catch(() => {});
+
+          if (localAccountData.userId) {
+            await migrateLegacyLocalDataToCloud(localAccountData.userId, cred.user.uid);
+          }
+
+          const customUser: AppUser = {
+            uid: cred.user.uid,
+            displayName,
+            photoURL: null,
+            email: syntheticEmail,
+            emailVerified: true,
+            username: cleanUsername,
+            isCustomAuth: true,
+            cloudFirestoreVerified: true,
+          };
+          localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
+          setUser(customUser);
+          pendingCustomProfileRef.current = null;
+          return;
+        } catch {
+          pendingCustomProfileRef.current = null;
+        }
+      }
+
+      if (!firestorePermissionBlocked) {
+        try {
+          const persistentUid = localAccountData.userId || `u_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+          await setDoc(doc(db, 'accounts', cleanUsername), {
+            ...localAccountData,
+            userId: persistentUid,
+            createdAt: serverTimestamp(),
+          });
+          await setDoc(doc(db, 'users', persistentUid), {
+            userId: persistentUid,
+            displayName,
+            username: cleanUsername,
+            email: syntheticEmail,
             photoURL: null,
             createdAt: serverTimestamp(),
           }, { merge: true });
+
+          const customUser: AppUser = {
+            uid: persistentUid,
+            displayName,
+            photoURL: null,
+            email: syntheticEmail,
+            emailVerified: true,
+            username: cleanUsername,
+            isCustomAuth: true,
+            cloudFirestoreVerified: true,
+          };
+          localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
+          setUser(customUser);
+          return;
+        } catch {
+          // ignore
         }
       }
-    } catch {
-      // Non-critical fallback
     }
 
-    // Try authenticating session with Firebase Auth anonymously if supported
-    try {
-      if (!auth.currentUser) {
-        await signInAnonymously(auth);
-      }
-    } catch {
-      // Anonymous auth not enabled in console, proceed with local session
+    if (emailAuthDisabled && firestorePermissionBlocked) {
+      throw new Error(
+        'Cloud sign-in is unavailable: enable Email/Password sign-in in Firebase Console or deploy Firestore security rules.'
+      );
     }
 
-    const effectiveUid = auth.currentUser?.uid || accountData.userId || `u_${cleanUsername}`;
-
-    const customUser: AppUser = {
-      uid: effectiveUid,
-      displayName: profileDisplayName,
-      photoURL: profilePhotoURL,
-      email: `${cleanUsername}@kuradex.internal`,
-      emailVerified: true,
-      username: cleanUsername,
-      isCustomAuth: true,
-    };
-
-    localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
-    setUser(customUser);
+    throw new Error('Invalid username or password.');
   };
 
   const registerWithCredentials = async (
@@ -275,100 +558,139 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       throw new Error('Display name is required.');
     }
 
-    // Check if username is already taken in Firestore or local
-    let isTaken = false;
-    try {
-      const accountRef = doc(db, 'accounts', cleanUsername);
-      const existing = await getDoc(accountRef);
-      if (existing.exists()) {
-        isTaken = true;
-      }
-    } catch {
-      // Non-blocking if unauthenticated read is restricted by cloud rules
-    }
-
-    if (!isTaken) {
-      try {
-        const localAccounts = JSON.parse(localStorage.getItem('kuradex_local_accounts') || '{}');
-        if (localAccounts[cleanUsername]) {
-          isTaken = true;
-        }
-      } catch {
-        // ignore
-      }
-    }
-
-    if (isTaken) {
-      throw new Error('Username is already taken. Please choose another.');
-    }
+    const syntheticEmail = `${cleanUsername}${INTERNAL_EMAIL_DOMAIN}`;
 
     // Encrypt password before saving
     const salt = generateSalt();
     const passwordHash = await hashPassword(password, salt);
 
-    // Try authenticating session with Firebase Auth anonymously if supported
+    // 1. Primary path: Create a real cross-platform Firebase Auth account using Email/Password
+    pendingCustomProfileRef.current = { username: cleanUsername, displayName: cleanDisplayName };
+    let emailAuthDisabled = false;
+
     try {
-      if (!auth.currentUser) {
-        await signInAnonymously(auth);
-      }
-    } catch {
-      // Anonymous auth not enabled in console, proceed with local session
-    }
+      const cred = await createUserWithEmailAndPassword(auth, syntheticEmail, password);
+      const firebaseUser = cred.user;
+      const userId = firebaseUser.uid;
 
-    const userId = auth.currentUser?.uid || `u_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+      await updateProfile(firebaseUser, { displayName: cleanDisplayName });
 
-    const accountRecord = {
-      username: cleanUsername,
-      displayUsername: username.trim(),
-      displayName: cleanDisplayName,
-      userId,
-      email: `${cleanUsername}@kuradex.internal`,
-      salt,
-      passwordHash,
-      createdAt: new Date().toISOString(),
-    };
-
-    // Save to local accounts storage
-    try {
-      const localAccounts = JSON.parse(localStorage.getItem('kuradex_local_accounts') || '{}');
-      localAccounts[cleanUsername] = accountRecord;
-      localStorage.setItem('kuradex_local_accounts', JSON.stringify(localAccounts));
-    } catch (err) {
-      console.warn('Failed to save to local accounts cache:', err);
-    }
-
-    // Attempt to persist to Firestore
-    try {
-      const accountRef = doc(db, 'accounts', cleanUsername);
-      await setDoc(accountRef, {
-        ...accountRecord,
-        createdAt: serverTimestamp(),
-      });
-
+      // Ensure user profile is saved to Firestore 'users' collection so it appears in Administration & Showcase
       await setDoc(doc(db, 'users', userId), {
         userId,
         displayName: cleanDisplayName,
         username: cleanUsername,
-        email: `${cleanUsername}@kuradex.internal`,
+        email: syntheticEmail,
         photoURL: null,
         createdAt: serverTimestamp(),
+        lastLoginAt: serverTimestamp(),
       }, { merge: true });
-    } catch (err: any) {
-      console.warn('Firestore cloud sync notice (account saved locally):', err?.message || err);
+
+      const accountRecord = {
+        username: cleanUsername,
+        displayUsername: username.trim(),
+        displayName: cleanDisplayName,
+        userId,
+        email: syntheticEmail,
+        salt,
+        passwordHash,
+        createdAt: serverTimestamp(),
+      };
+
+      // Best-effort save to 'accounts' collection as well
+      await setDoc(doc(db, 'accounts', cleanUsername), accountRecord).catch((err) => {
+        console.warn('Accounts collection mirror notice:', err?.message || err);
+      });
+
+      const customUser: AppUser = {
+        uid: userId,
+        displayName: cleanDisplayName,
+        photoURL: null,
+        email: syntheticEmail,
+        emailVerified: true,
+        username: cleanUsername,
+        isCustomAuth: true,
+        cloudFirestoreVerified: true,
+      };
+
+      localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
+      setUser(customUser);
+      pendingCustomProfileRef.current = null;
+      return;
+    } catch (authErr: any) {
+      pendingCustomProfileRef.current = null;
+      const code = authErr?.code || '';
+      if (code === 'auth/email-already-in-use') {
+        throw new Error('Username is already taken. Please choose another.');
+      }
+      if (code === 'auth/weak-password') {
+        throw new Error('Password must be at least 6 characters long.');
+      }
+      if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+        emailAuthDisabled = true;
+      } else {
+        throw authErr;
+      }
     }
 
-    const customUser: AppUser = {
-      uid: userId,
-      displayName: cleanDisplayName,
-      photoURL: null,
-      email: `${cleanUsername}@kuradex.internal`,
-      emailVerified: true,
-      username: cleanUsername,
-      isCustomAuth: true,
-    };
+    // 2. Fallback path (if Email/Password provider is disabled in Firebase Console):
+    // Must succeed in writing to Firestore directly; NEVER silently create a device-only localStorage account.
+    if (emailAuthDisabled) {
+      try {
+        const existingAccount = await getDoc(doc(db, 'accounts', cleanUsername));
+        if (existingAccount.exists()) {
+          throw new Error('Username is already taken. Please choose another.');
+        }
 
-    localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
-    setUser(customUser);
+        const userId = `u_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+
+        await setDoc(doc(db, 'accounts', cleanUsername), {
+          username: cleanUsername,
+          displayUsername: username.trim(),
+          displayName: cleanDisplayName,
+          userId,
+          email: syntheticEmail,
+          salt,
+          passwordHash,
+          createdAt: serverTimestamp(),
+        });
+
+        await setDoc(doc(db, 'users', userId), {
+          userId,
+          displayName: cleanDisplayName,
+          username: cleanUsername,
+          email: syntheticEmail,
+          photoURL: null,
+          createdAt: serverTimestamp(),
+          lastLoginAt: serverTimestamp(),
+        }, { merge: true });
+
+        const customUser: AppUser = {
+          uid: userId,
+          displayName: cleanDisplayName,
+          photoURL: null,
+          email: syntheticEmail,
+          emailVerified: true,
+          username: cleanUsername,
+          isCustomAuth: true,
+          cloudFirestoreVerified: true,
+        };
+
+        localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
+        setUser(customUser);
+        return;
+      } catch (firestoreErr: any) {
+        if (firestoreErr?.message === 'Username is already taken. Please choose another.') {
+          throw firestoreErr;
+        }
+        if (isPermissionError(firestoreErr)) {
+          throw new Error(
+            'Cross-device registration is blocked by Firebase settings: please enable Email/Password sign-in in Firebase Console (Authentication -> Sign-in method) or deploy the updated Firestore rules.'
+          );
+        }
+        throw firestoreErr;
+      }
+    }
   };
 
   const logout = async () => {
@@ -383,7 +705,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const updateUserProfile = async (data: { displayName?: string; photoURL?: string }) => {
     if (auth.currentUser) {
-      // Update Firebase Auth profile
       await updateProfile(auth.currentUser, {
         displayName: data.displayName,
         photoURL: data.photoURL,
@@ -391,14 +712,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (user?.uid) {
-      // Update Firestore user document
       const userRef = doc(db, 'users', user.uid);
-      await updateDoc(userRef, {
+      await setDoc(userRef, {
         ...data,
         updatedAt: serverTimestamp(),
-      });
+      }, { merge: true });
 
-      // Update custom auth storage if applicable
       const stored = localStorage.getItem('kuradex_custom_auth');
       if (stored) {
         try {

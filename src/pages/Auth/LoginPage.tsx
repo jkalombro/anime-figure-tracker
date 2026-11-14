@@ -37,7 +37,9 @@ export function LoginPage() {
       navigate('/dashboard', { replace: true });
     } catch (err: any) {
       const rawMessage = err?.message || '';
-      if (
+      if (rawMessage.startsWith('Cloud sign-in is unavailable')) {
+        setError(rawMessage);
+      } else if (
         rawMessage.includes('Missing or insufficient permissions') ||
         rawMessage.toLowerCase().includes('permission') ||
         rawMessage.includes('Invalid username or password')

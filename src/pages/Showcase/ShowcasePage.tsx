@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { collection, addDoc, updateDoc, deleteDoc, doc, query, where, onSnapshot, serverTimestamp, orderBy, writeBatch } from 'firebase/firestore';
-import { auth, db } from '../../shared/services/firebase';
+import { canUseCloudFirestore, db } from '../../shared/services/firebase';
 import { useAuth } from '../../shared/context/AuthContext';
 import { LoadingSpinner } from '../../shared/components/Loading';
 import { uploadImage } from '../../shared/services/cloudinary';
@@ -47,7 +47,7 @@ export function ShowcasePage() {
     if (!user) return;
     setInitialLoading(true);
 
-    if (!auth.currentUser) {
+    if (!canUseCloudFirestore(user)) {
       try {
         const localShowcases = JSON.parse(localStorage.getItem('kuradex_showcases_' + user.uid) || '[]');
         setShowcases(localShowcases);

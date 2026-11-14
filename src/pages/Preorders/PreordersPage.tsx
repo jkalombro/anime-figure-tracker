@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { collection, addDoc, updateDoc, deleteDoc, doc, query, where, onSnapshot, serverTimestamp } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../../shared/services/firebase';
+import { canUseCloudFirestore, db, handleFirestoreError, OperationType } from '../../shared/services/firebase';
 import { useAuth } from '../../shared/context/AuthContext';
 import { LoadingSpinner } from '../../shared/components/Loading';
 import { uploadImage } from '../../shared/services/cloudinary';
@@ -84,14 +84,14 @@ export function PreordersPage() {
     showShopSuggestions,
     setShowShopSuggestions,
     syncNewSuggestions,
-  } = usePreorderSuggestions(isModalOpen, preorders);
+  } = usePreorderSuggestions(isModalOpen, preorders, user);
 
   // Subscribe to user preorders
   useEffect(() => {
     if (!user) return;
     setInitialLoading(true);
 
-    if (!auth.currentUser) {
+    if (!canUseCloudFirestore(user)) {
       try {
         const localData = JSON.parse(localStorage.getItem('kuradex_preorders_' + user.uid) || '[]');
         const sorted = localData.sort((a: any, b: any) => {
@@ -209,7 +209,7 @@ export function PreordersPage() {
     if (!preorderToDelete) return;
     setLoading(true);
     try {
-      if (auth.currentUser) {
+      if (canUseCloudFirestore(user)) {
         await deleteDoc(doc(db, 'preorders', preorderToDelete.id))
           .catch(err => { handleFirestoreError(err, OperationType.DELETE, `preorders/${preorderToDelete.id}`); throw err; });
       }
@@ -262,10 +262,10 @@ export function PreordersPage() {
         preorderPrice: data.preorderPrice !== null ? Number(data.preorderPrice) : 0,
         downpayment: data.downpayment !== null ? Number(data.downpayment) : 0,
         imageUrls: finalImageUrls,
-        createdAt: editingPreorder ? editingPreorder.createdAt : (auth.currentUser ? serverTimestamp() : new Date().toISOString()),
+        createdAt: editingPreorder ? editingPreorder.createdAt : (canUseCloudFirestore(user) ? serverTimestamp() : new Date().toISOString()),
       };
 
-      if (auth.currentUser) {
+      if (canUseCloudFirestore(user)) {
         if (editingPreorder) {
           await updateDoc(doc(db, 'preorders', editingPreorder.id), preorderData)
             .catch(err => { handleFirestoreError(err, OperationType.UPDATE, `preorders/${editingPreorder.id}`); throw err; });
@@ -318,10 +318,10 @@ export function PreordersPage() {
         isLost: false,
         description: `Source Preorder: ${preorderToMark.seller} (${preorderToMark.datePreordered})`,
         imageUrls: preorderToMark.imageUrls || [],
-        createdAt: auth.currentUser ? serverTimestamp() : new Date().toISOString(),
+        createdAt: canUseCloudFirestore(user) ? serverTimestamp() : new Date().toISOString(),
       };
 
-      if (auth.currentUser) {
+      if (canUseCloudFirestore(user)) {
         await updateDoc(doc(db, 'preorders', preorderToMark.id), {
           receivedAt: receivedDate,
           updatedAt: serverTimestamp(),

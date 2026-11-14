@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from 'react';
 import { collection, query, where, onSnapshot, doc, updateDoc, addDoc, serverTimestamp, getDocs } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../../shared/services/firebase';
+import { canUseCloudFirestore, db, handleFirestoreError, OperationType } from '../../shared/services/firebase';
 import { useAuth } from '../../shared/context/AuthContext';
 import { motion } from 'motion/react';
 import { MarkReceivedModal } from '../Preorders/components/MarkReceivedModal';
@@ -39,9 +39,9 @@ export function OverviewPage() {
   useEffect(() => {
     if (!user) return;
 
-    // If unauthenticated with Firebase Auth (e.g. custom auth without active cloud session),
+    // If cloud Firestore is unavailable (e.g. unauthenticated local-only session),
     // load directly from local cache to prevent permission rejections
-    if (!auth.currentUser) {
+    if (!canUseCloudFirestore(user)) {
       try {
         const localFigures = JSON.parse(localStorage.getItem('kuradex_figures_' + user.uid) || '[]');
         const localPreorders = JSON.parse(localStorage.getItem('kuradex_preorders_' + user.uid) || '[]');
@@ -210,7 +210,7 @@ export function OverviewPage() {
   useEffect(() => {
     const fetchSuggestions = async () => {
       if (isReceivedModalOpen) {
-        if (!auth.currentUser) {
+        if (!canUseCloudFirestore(user)) {
           try {
             const localFigs = JSON.parse(localStorage.getItem('kuradex_figures_' + user?.uid) || '[]');
             const uniqueMakers = Array.from(new Set(localFigs.map((f: any) => f.maker?.trim()))).filter(Boolean);
@@ -267,7 +267,7 @@ export function OverviewPage() {
         createdAt: serverTimestamp(),
       };
 
-      if (auth.currentUser) {
+      if (canUseCloudFirestore(user)) {
         await updateDoc(doc(db, 'preorders', preorderToMark.id), {
           receivedAt: receivedDate,
           updatedAt: serverTimestamp(),
@@ -320,7 +320,7 @@ export function OverviewPage() {
         setFigures(localFigures);
 
         // Update local state if not streaming from Firestore
-        if (!auth.currentUser) {
+        if (!canUseCloudFirestore(user)) {
           setUnreceivedPreorders((prev) => prev.filter((p) => p.id !== preorderToMark.id));
           setStats((prev) => ({
             ...prev,

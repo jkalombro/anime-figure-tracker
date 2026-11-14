@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { collection, getDocs, addDoc } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../../../shared/services/firebase';
+import { canUseCloudFirestore, db, handleFirestoreError, OperationType } from '../../../shared/services/firebase';
 
 const STORAGE_KEY = 'kuradex_saved_shops';
 
@@ -26,7 +26,7 @@ export function saveStoredShop(shopName: string): void {
   }
 }
 
-export function usePreorderSuggestions(isModalOpen: boolean, preorders: any[]) {
+export function usePreorderSuggestions(isModalOpen: boolean, preorders: any[], user?: any) {
   const [makersSuggestions, setMakersSuggestions] = useState<string[]>([]);
   const [animeSuggestions, setAnimeSuggestions] = useState<string[]>([]);
   const [shopsSuggestions, setShopsSuggestions] = useState<string[]>([]);
@@ -38,7 +38,7 @@ export function usePreorderSuggestions(isModalOpen: boolean, preorders: any[]) {
   useEffect(() => {
     const fetchSuggestions = async () => {
       if (isModalOpen) {
-        if (!auth.currentUser) {
+        if (!canUseCloudFirestore(user)) {
           const localShops = getStoredShops();
           const existingPreorderShops = preorders.map(p => p.seller?.trim()).filter(Boolean);
           const uniqueShops = Array.from(new Set([...localShops, ...existingPreorderShops]));
@@ -90,7 +90,7 @@ export function usePreorderSuggestions(isModalOpen: boolean, preorders: any[]) {
   const syncNewSuggestions = async (userId: string, data: { maker?: string; sourceAnime?: string; seller?: string }) => {
     if (data.maker) {
       const makerExists = makersSuggestions.some(m => m.toLowerCase() === data.maker!.toLowerCase());
-      if (!makerExists && auth.currentUser) {
+      if (!makerExists && canUseCloudFirestore(user)) {
         await addDoc(collection(db, 'makers'), { name: data.maker, addedBy: userId })
           .catch(err => { try { handleFirestoreError(err, OperationType.CREATE, 'makers'); } catch {} });
       }
@@ -98,7 +98,7 @@ export function usePreorderSuggestions(isModalOpen: boolean, preorders: any[]) {
 
     if (data.sourceAnime) {
       const animeExists = animeSuggestions.some(a => a.toLowerCase() === data.sourceAnime!.toLowerCase());
-      if (!animeExists && auth.currentUser) {
+      if (!animeExists && canUseCloudFirestore(user)) {
         await addDoc(collection(db, 'anime'), { title: data.sourceAnime, addedBy: userId })
           .catch(err => { try { handleFirestoreError(err, OperationType.CREATE, 'anime'); } catch {} });
       }
@@ -107,7 +107,7 @@ export function usePreorderSuggestions(isModalOpen: boolean, preorders: any[]) {
     if (data.seller) {
       saveStoredShop(data.seller);
       const shopExists = shopsSuggestions.some(s => s.toLowerCase() === data.seller!.toLowerCase());
-      if (!shopExists && auth.currentUser) {
+      if (!shopExists && canUseCloudFirestore(user)) {
         try {
           await addDoc(collection(db, 'shops'), { name: data.seller, addedBy: userId });
         } catch {
