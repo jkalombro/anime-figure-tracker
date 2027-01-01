@@ -115,7 +115,7 @@ export function FiguresListDisplay({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-1 w-[112px] sm:w-[128px] shrink-0 whitespace-nowrap text-[10px] sm:text-[11px] uppercase tracking-wider tabular-nums">
+                    <div className="flex items-center justify-between gap-1 w-[92px] sm:w-[104px] shrink-0 whitespace-nowrap text-[10px] sm:text-[11px] uppercase tracking-normal tabular-nums">
                       <span className="text-text-muted/60 font-semibold">Price:</span>
                       <span className="text-text-main/90 font-bold">
                         {formatCurrency(figure.totalPrice || 0)}
