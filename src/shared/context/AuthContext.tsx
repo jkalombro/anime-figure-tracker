@@ -11,6 +11,13 @@ import {
 import { auth, googleProvider, db } from '../services/firebase';
 import { doc, getDoc, setDoc, addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { generateSalt, hashPassword, verifyPassword } from '../utils/crypto';
+import {
+  DEFAULT_FIGURE_DISPLAY,
+  FigureDisplayMode,
+  getFigureDisplayPreference,
+  resolveFigureDisplay,
+  saveFigureDisplayPreference,
+} from '../services/userPreferences';
 
 const INTERNAL_EMAIL_DOMAIN = '@kuradex.internal';
 
@@ -23,12 +30,16 @@ export interface AppUser {
   username?: string;
   isCustomAuth?: boolean;
   cloudFirestoreVerified?: boolean;
+  figureDisplay?: FigureDisplayMode | null;
 }
 
 interface AuthContextType {
   user: User | AppUser | null;
   loading: boolean;
   isAdmin: boolean;
+  figureDisplay: FigureDisplayMode;
+  getFigureDisplay: () => Promise<FigureDisplayMode>;
+  setFigureDisplay: (mode: FigureDisplayMode) => Promise<void>;
   login: () => Promise<void>;
   loginWithCredentials: (username: string, password: string) => Promise<void>;
   registerWithCredentials: (username: string, password: string, displayName: string) => Promise<void>;
@@ -54,6 +65,7 @@ function extractUsernameFromInternalEmail(email: string): string {
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | AppUser | null>(null);
+  const [rawFigureDisplay, setRawFigureDisplay] = useState<FigureDisplayMode | null>(null);
   const [loading, setLoading] = useState(true);
   const pendingCustomProfileRef = useRef<{ username: string; displayName?: string } | null>(null);
 
@@ -65,6 +77,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const parsed = JSON.parse(savedCustomUser);
         if (parsed?.uid) {
           setUser(parsed);
+          setRawFigureDisplay(parsed.figureDisplay === 'card' || parsed.figureDisplay === 'list' ? parsed.figureDisplay : null);
           customUserLoaded = true;
           setLoading(false);
         }
@@ -102,6 +115,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const username = pending?.username || extractUsernameFromInternalEmail(firebaseUser.email!);
           let resolvedDisplayName = pending?.displayName || firebaseUser.displayName || username;
           let resolvedPhotoURL = firebaseUser.photoURL || null;
+          let resolvedFigureDisplay: FigureDisplayMode | null = null;
 
           try {
             const userRef = doc(db, 'users', firebaseUser.uid);
@@ -114,6 +128,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 username,
                 email: firebaseUser.email,
                 photoURL: resolvedPhotoURL,
+                figureDisplay: null,
                 createdAt: serverTimestamp(),
                 lastLoginAt: serverTimestamp(),
               }, { merge: true });
@@ -124,6 +139,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               }
               if (existingData?.photoURL) {
                 resolvedPhotoURL = existingData.photoURL;
+              }
+              if (existingData?.figureDisplay === 'card' || existingData?.figureDisplay === 'list') {
+                resolvedFigureDisplay = existingData.figureDisplay;
               }
               await setDoc(userRef, {
                 userId: firebaseUser.uid,
@@ -146,8 +164,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             username,
             isCustomAuth: true,
             cloudFirestoreVerified: true,
+            figureDisplay: resolvedFigureDisplay,
           };
           localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
+          setRawFigureDisplay(resolvedFigureDisplay);
           setUser(customUser);
           setLoading(false);
           return;
@@ -155,6 +175,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         // Standard Google / external Firebase Auth user
         localStorage.removeItem('kuradex_custom_auth');
+        let resolvedFigureDisplay: FigureDisplayMode | null = null;
         try {
           const userRef = doc(db, 'users', firebaseUser.uid);
           const userDoc = await getDoc(userRef);
@@ -165,11 +186,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               displayName: firebaseUser.displayName || 'Collector',
               email: firebaseUser.email || null,
               photoURL: firebaseUser.photoURL || null,
+              figureDisplay: null,
               createdAt: serverTimestamp(),
               lastLoginAt: serverTimestamp(),
             });
           } else {
             const existingData = userDoc.data();
+            if (existingData?.figureDisplay === 'card' || existingData?.figureDisplay === 'list') {
+              resolvedFigureDisplay = existingData.figureDisplay;
+            }
             const updates: Record<string, any> = {};
             if (firebaseUser.email && existingData?.email !== firebaseUser.email) {
               updates.email = firebaseUser.email;
@@ -186,6 +211,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         } catch (e) {
           console.warn('Could not sync user profile to Firestore:', e);
         }
+        setRawFigureDisplay(resolvedFigureDisplay);
         setUser(firebaseUser);
         setLoading(false);
       } else {
@@ -193,11 +219,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const custom = localStorage.getItem('kuradex_custom_auth');
           if (custom) {
             try {
-              setUser(JSON.parse(custom));
+              const parsed = JSON.parse(custom);
+              setRawFigureDisplay(parsed.figureDisplay === 'card' || parsed.figureDisplay === 'list' ? parsed.figureDisplay : null);
+              setUser(parsed);
             } catch {
+              setRawFigureDisplay(null);
               setUser(null);
             }
           } else {
+            setRawFigureDisplay(null);
             setUser(null);
           }
           setLoading(false);
@@ -272,6 +302,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       let profileDisplayName = firebaseUser.displayName || cleanUsername;
       let profilePhotoURL = firebaseUser.photoURL || null;
+      let profileFigureDisplay: FigureDisplayMode | null = null;
 
       try {
         const userRef = doc(db, 'users', firebaseUser.uid);
@@ -280,6 +311,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const udata = userSnap.data();
           if (udata.displayName) profileDisplayName = udata.displayName;
           if (udata.photoURL) profilePhotoURL = udata.photoURL;
+          if (udata.figureDisplay === 'card' || udata.figureDisplay === 'list') {
+            profileFigureDisplay = udata.figureDisplay;
+          }
         }
         await setDoc(userRef, {
           userId: firebaseUser.uid,
@@ -302,8 +336,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         username: cleanUsername,
         isCustomAuth: true,
         cloudFirestoreVerified: true,
+        figureDisplay: profileFigureDisplay,
       };
       localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
+      setRawFigureDisplay(profileFigureDisplay);
       setUser(customUser);
       pendingCustomProfileRef.current = null;
       return;
@@ -387,6 +423,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       let profileDisplayName = accountData.displayName || accountData.displayUsername || cleanUsername;
       let profilePhotoURL = null;
+      let profileFigureDisplay: FigureDisplayMode | null = null;
       const persistentUid = accountData.userId || `u_${cleanUsername}`;
 
       try {
@@ -396,6 +433,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const udata = userSnap.data();
           if (udata.displayName) profileDisplayName = udata.displayName;
           if (udata.photoURL) profilePhotoURL = udata.photoURL;
+          if (udata.figureDisplay === 'card' || udata.figureDisplay === 'list') {
+            profileFigureDisplay = udata.figureDisplay;
+          }
         }
         await setDoc(userRef, {
           userId: persistentUid,
@@ -418,8 +458,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         username: cleanUsername,
         isCustomAuth: true,
         cloudFirestoreVerified: true,
+        figureDisplay: profileFigureDisplay,
       };
       localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
+      setRawFigureDisplay(profileFigureDisplay);
       setUser(customUser);
       return;
     }
@@ -582,6 +624,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         username: cleanUsername,
         email: syntheticEmail,
         photoURL: null,
+        figureDisplay: null,
         createdAt: serverTimestamp(),
         lastLoginAt: serverTimestamp(),
       }, { merge: true });
@@ -611,9 +654,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         username: cleanUsername,
         isCustomAuth: true,
         cloudFirestoreVerified: true,
+        figureDisplay: null,
       };
 
       localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
+      setRawFigureDisplay(null);
       setUser(customUser);
       pendingCustomProfileRef.current = null;
       return;
@@ -661,6 +706,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           username: cleanUsername,
           email: syntheticEmail,
           photoURL: null,
+          figureDisplay: null,
           createdAt: serverTimestamp(),
           lastLoginAt: serverTimestamp(),
         }, { merge: true });
@@ -674,9 +720,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           username: cleanUsername,
           isCustomAuth: true,
           cloudFirestoreVerified: true,
+          figureDisplay: null,
         };
 
         localStorage.setItem('kuradex_custom_auth', JSON.stringify(customUser));
+        setRawFigureDisplay(null);
         setUser(customUser);
         return;
       } catch (firestoreErr: any) {
@@ -700,6 +748,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignored
     }
+    setRawFigureDisplay(null);
     setUser(null);
   };
 
@@ -733,6 +782,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const getFigureDisplay = async (): Promise<FigureDisplayMode> => {
+    if (!user?.uid) return DEFAULT_FIGURE_DISPLAY;
+    return getFigureDisplayPreference(user.uid);
+  };
+
+  const setFigureDisplay = async (mode: FigureDisplayMode): Promise<void> => {
+    if (!user?.uid) {
+      throw new Error('You must be signed in to update preferences.');
+    }
+
+    const previousRaw = rawFigureDisplay;
+    setRawFigureDisplay(mode);
+
+    try {
+      await saveFigureDisplayPreference(user.uid, mode);
+      const stored = localStorage.getItem('kuradex_custom_auth');
+      if (stored) {
+        try {
+          const parsed = JSON.parse(stored);
+          localStorage.setItem('kuradex_custom_auth', JSON.stringify({ ...parsed, figureDisplay: mode }));
+        } catch {
+          // ignore
+        }
+      }
+      setUser((prev) => (prev && (prev as AppUser).isCustomAuth ? { ...prev, figureDisplay: mode } : prev));
+    } catch (error) {
+      setRawFigureDisplay(previousRaw);
+      throw error;
+    }
+  };
+
+  const figureDisplay = resolveFigureDisplay(rawFigureDisplay);
+
   const adminEmail = process.env.ADMIN_EMAIL || '';
   const isAdmin = !!(
     user &&
@@ -752,6 +834,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         loading,
         isAdmin,
+        figureDisplay,
+        getFigureDisplay,
+        setFigureDisplay,
         login,
         loginWithCredentials,
         registerWithCredentials,

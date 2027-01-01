@@ -7,10 +7,10 @@ import { uploadImage } from '../../shared/services/cloudinary';
 import { AddItemButton } from '../../shared/components/AddItemButton.tsx';
 import { FullscreenGallery } from '../../shared/components/FullscreenGallery';
 import { useForm } from 'react-hook-form';
-import { AnimatePresence } from 'motion/react';
-
 // Subcomponents & Hooks
-import { FigureCard } from './components/FigureCard';
+import { FiguresCardsDisplay } from './components/FiguresCardsDisplay';
+import { FiguresListDisplay } from './components/FiguresListDisplay';
+import { FigureDetailsModal } from './components/FigureDetailsModal';
 import { FigureStatsCards } from './components/FigureStatsCards';
 import { FigureToolbar } from './components/FigureToolbar';
 import { FigureModal } from './components/FigureModal';
@@ -33,7 +33,7 @@ export interface FigureForm {
 }
 
 export function ActionFiguresPage() {
-  const { user } = useAuth();
+  const { user, figureDisplay } = useAuth();
   const [figures, setFigures] = useState<any[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -41,6 +41,7 @@ export function ActionFiguresPage() {
   // Modals & Editing State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingFigure, setEditingFigure] = useState<any>(null);
+  const [selectedFigure, setSelectedFigure] = useState<any>(null);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [figureToDelete, setFigureToDelete] = useState<any>(null);
   const [selectedGalleryImages, setSelectedGalleryImages] = useState<string[] | null>(null);
@@ -361,7 +362,7 @@ export function ActionFiguresPage() {
       />
 
       {/* Figures Listing */}
-      <div className="space-y-4">
+      <div>
         {initialLoading || isFiltering ? (
           <div className="py-20 flex flex-col items-center justify-center gap-4 text-text-muted">
             <LoadingSpinner variant="brand" />
@@ -369,21 +370,21 @@ export function ActionFiguresPage() {
               {initialLoading ? 'Sourcing Archives...' : 'Refining Catalog...'}
             </p>
           </div>
+        ) : figureDisplay === 'list' ? (
+          <FiguresListDisplay
+            figures={displayFigures}
+            onSelectFigure={(figure) => setSelectedFigure(figure)}
+          />
         ) : (
-          <AnimatePresence mode="popLayout">
-            {displayFigures.map((figure) => (
-              <FigureCard
-                key={figure.id}
-                figure={figure}
-                onEdit={handleEdit}
-                onDelete={handleDelete}
-                onViewGallery={(images) => {
-                  setSelectedGalleryImages(images);
-                  setCurrentGalleryIndex(0);
-                }}
-              />
-            ))}
-          </AnimatePresence>
+          <FiguresCardsDisplay
+            figures={displayFigures}
+            onEdit={handleEdit}
+            onDelete={handleDelete}
+            onViewGallery={(images) => {
+              setSelectedGalleryImages(images);
+              setCurrentGalleryIndex(0);
+            }}
+          />
         )}
       </div>
 
@@ -395,6 +396,24 @@ export function ActionFiguresPage() {
             : 'No figures match your search or filter.'}
         </div>
       )}
+
+      {/* Figure Details Modal (List View) */}
+      <FigureDetailsModal
+        figure={selectedFigure}
+        onClose={() => setSelectedFigure(null)}
+        onEdit={(figure) => {
+          setSelectedFigure(null);
+          handleEdit(figure);
+        }}
+        onDelete={(figure) => {
+          setSelectedFigure(null);
+          handleDelete(figure);
+        }}
+        onViewGallery={(images, initialIndex) => {
+          setSelectedGalleryImages(images);
+          setCurrentGalleryIndex(initialIndex);
+        }}
+      />
 
       {/* Fullscreen Gallery */}
       {selectedGalleryImages && (

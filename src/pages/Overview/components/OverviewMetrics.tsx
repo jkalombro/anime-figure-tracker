@@ -10,6 +10,7 @@ interface OverviewMetricsProps {
   figureCount: number;
   equipmentCost: number;
   equipmentCount: number;
+  onFigureExpensesClick?: () => void;
 }
 
 export function OverviewMetrics({
@@ -19,6 +20,7 @@ export function OverviewMetrics({
   figureCount,
   equipmentCost,
   equipmentCount,
+  onFigureExpensesClick,
 }: OverviewMetricsProps) {
   const totalOverallValue = figureCost + figureGiftedValue + equipmentCost;
 
@@ -46,13 +48,34 @@ export function OverviewMetrics({
 
   return (
     <div className="grid grid-cols-3 gap-2 sm:gap-4">
-      {items.map((item, i) => (
+      {items.map((item, i) => {
+        const isFigureCard = item.label === 'Figures' && Boolean(onFigureExpensesClick);
+
+        return (
         <motion.div
           key={i}
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: i * 0.1 }}
-          className="card-sophisticated p-2 sm:p-4 group cursor-default h-full flex flex-col justify-between"
+          onClick={isFigureCard ? onFigureExpensesClick : undefined}
+          onKeyDown={
+            isFigureCard
+              ? (e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onFigureExpensesClick?.();
+                  }
+                }
+              : undefined
+          }
+          role={isFigureCard ? 'button' : undefined}
+          tabIndex={isFigureCard ? 0 : undefined}
+          aria-label={isFigureCard ? 'Open Vault Analytics' : undefined}
+          className={`card-sophisticated p-2 sm:p-4 group h-full flex flex-col justify-between transition-all ${
+            isFigureCard
+              ? 'cursor-pointer hover:border-accent-primary/40 active:scale-[0.98] focus:outline-none focus-visible:ring-1 focus-visible:ring-accent-primary'
+              : 'cursor-default'
+          }`}
         >
           <div>
             <div className="text-[7px] sm:text-[9px] uppercase tracking-[0.1em] sm:tracking-[0.2em] text-text-muted mb-2 font-black flex items-center gap-1 sm:gap-2">
@@ -91,7 +114,8 @@ export function OverviewMetrics({
             {item.sub}
           </p>
         </motion.div>
-      ))}
+        );
+      })}
     </div>
   );
 }

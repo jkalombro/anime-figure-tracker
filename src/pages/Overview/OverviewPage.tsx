@@ -5,6 +5,7 @@ import { useAuth } from '../../shared/context/AuthContext';
 import { motion } from 'motion/react';
 import { MarkReceivedModal } from '../Preorders/components/MarkReceivedModal';
 import { FullscreenGallery } from '../../shared/components/FullscreenGallery';
+import { Modal } from '../../shared/components/Modal';
 
 // Subcomponents
 import { OverviewMetrics } from './components/OverviewMetrics';
@@ -17,6 +18,7 @@ export function OverviewPage() {
   const [figures, setFigures] = useState<any[]>([]);
   const [unreceivedPreorders, setUnreceivedPreorders] = useState<any[]>([]);
   const [selectedGalleryImages, setSelectedGalleryImages] = useState<string[] | null>(null);
+  const [isVaultAnalyticsOpen, setIsVaultAnalyticsOpen] = useState(false);
 
   // Mark as received state
   const [isReceivedModalOpen, setIsReceivedModalOpen] = useState(false);
@@ -384,10 +386,8 @@ export function OverviewPage() {
         figureCount={stats.figures}
         equipmentCost={stats.equipmentCost}
         equipmentCount={stats.equipment}
+        onFigureExpensesClick={() => setIsVaultAnalyticsOpen(true)}
       />
-
-      {/* Collection Statistics Grouped by Anime / Source Series */}
-      <CollectionSeriesStats figures={figures} loading={loading} />
 
       {/* Pending Preorders Section */}
       <OverviewPendingPreorders
@@ -426,6 +426,16 @@ export function OverviewPage() {
         onConfirm={confirmReceived}
         status={receivedStatus}
       />
+
+      {/* Vault Analytics Modal */}
+      <Modal
+        isOpen={isVaultAnalyticsOpen}
+        onClose={() => setIsVaultAnalyticsOpen(false)}
+        title="Vault Analytics"
+        className="md:max-w-3xl"
+      >
+        <CollectionSeriesStats figures={figures} loading={loading} embedded />
+      </Modal>
     </div>
   );
 }

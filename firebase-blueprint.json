@@ -26,6 +26,7 @@
         "username": { "type": "string" },
         "photoURL": { "type": "string" },
         "featuredFigureIds": { "type": "array", "items": { "type": "string" } },
+        "figureDisplay": { "type": ["string", "null"], "enum": ["card", "list", null] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "displayName"]

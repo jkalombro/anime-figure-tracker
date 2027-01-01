@@ -1,8 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
-  ChevronDown, 
-  ChevronUp, 
   TrendingUp,
   DollarSign,
   Hash,
@@ -13,6 +11,7 @@ import { formatCurrency } from '../../../shared/utils/utils';
 interface CollectionSeriesStatsProps {
   figures: any[];
   loading?: boolean;
+  embedded?: boolean;
 }
 
 // 8 Distinct vibrant progress bar color themes matching the screenshot aesthetic
@@ -27,10 +26,9 @@ const PALETTE_THEMES = [
   { barColor: '#8b5cf6' }, // Vibrant purple bar
 ];
 
-export function CollectionSeriesStats({ figures, loading }: CollectionSeriesStatsProps) {
+export function CollectionSeriesStats({ figures, loading, embedded = false }: CollectionSeriesStatsProps) {
   // Mode toggle: 'value' (by total price/valuation) or 'count' (by number of figures)
   const [metricMode, setMetricMode] = useState<'value' | 'count'>('value');
-  const [isExpanded, setIsExpanded] = useState(false);
 
   // Group figures by sourceAnime
   const seriesData = useMemo(() => {
@@ -98,14 +96,9 @@ export function CollectionSeriesStats({ figures, loading }: CollectionSeriesStat
     return Math.max(...seriesData.map((s) => s.pct)) || 1;
   }, [seriesData]);
 
-  // Initial visible items count (6 items by default just like the screenshot)
-  const INITIAL_VISIBLE = 6;
-  const displayedSeries = isExpanded ? seriesData : seriesData.slice(0, INITIAL_VISIBLE);
-  const hasMore = seriesData.length > INITIAL_VISIBLE;
-
   if (loading) {
     return (
-      <div className="bg-bg-surface border border-border-subtle rounded-2xl p-6 shadow-xl animate-pulse space-y-4">
+      <div className={embedded ? "animate-pulse space-y-4" : "bg-bg-surface border border-border-subtle rounded-2xl p-6 shadow-xl animate-pulse space-y-4"}>
         <div className="flex items-center justify-between">
           <div className="h-4 w-44 bg-white/5 rounded" />
           <div className="h-6 w-24 bg-white/5 rounded-lg" />
@@ -127,13 +120,15 @@ export function CollectionSeriesStats({ figures, loading }: CollectionSeriesStat
 
   return (
     <motion.section
-      initial={{ opacity: 0, y: 15 }}
+      initial={{ opacity: 0, y: embedded ? 0 : 15 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4 }}
-      className="bg-bg-surface border border-border-subtle rounded-2xl p-5 sm:p-6 shadow-2xl relative overflow-hidden"
+      transition={{ duration: embedded ? 0.2 : 0.4 }}
+      className={embedded ? "relative" : "bg-bg-surface border border-border-subtle rounded-2xl p-5 sm:p-6 shadow-2xl relative overflow-hidden"}
     >
       {/* Background ambient glow */}
-      <div className="absolute top-0 right-0 w-80 h-80 bg-accent-soft/5 rounded-full blur-3xl pointer-events-none -z-10" />
+      {!embedded && (
+        <div className="absolute top-0 right-0 w-80 h-80 bg-accent-soft/5 rounded-full blur-3xl pointer-events-none -z-10" />
+      )}
 
       {/* Header bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-border-subtle/60">
@@ -202,7 +197,7 @@ export function CollectionSeriesStats({ figures, loading }: CollectionSeriesStat
         /* The List of Series Items - clean rows without series icon badges */
         <div className="divide-y divide-border-subtle/50">
           <AnimatePresence initial={false}>
-            {displayedSeries.map((item, index) => {
+            {seriesData.map((item, index) => {
               // Calculate proportional bar width normalized to highest category (max ~82%)
               const barNormalizedWidth = Math.max(
                 (item.pct / (maxPct || 1)) * 82,
@@ -269,29 +264,6 @@ export function CollectionSeriesStats({ figures, loading }: CollectionSeriesStat
         </div>
       )}
 
-      {/* Footer / Expand Button if more than 6 series */}
-      {hasMore && (
-        <div className="pt-3 mt-1 border-t border-border-subtle/50 flex items-center justify-between">
-          <span className="text-[10px] uppercase tracking-widest text-text-muted font-mono font-bold">
-            Showing {displayedSeries.length} of {seriesData.length} series
-          </span>
-          <button
-            type="button"
-            onClick={() => setIsExpanded(!isExpanded)}
-            className="inline-flex items-center gap-1.5 text-xs font-bold text-accent-soft hover:text-accent-primary transition-colors uppercase tracking-wider cursor-pointer py-1 px-2.5 rounded-lg hover:bg-accent-soft/10"
-          >
-            {isExpanded ? (
-              <>
-                Show Less <ChevronUp className="w-3.5 h-3.5" />
-              </>
-            ) : (
-              <>
-                View All {seriesData.length} Series <ChevronDown className="w-3.5 h-3.5" />
-              </>
-            )}
-          </button>
-        </div>
-      )}
     </motion.section>
   );
 }
