@@ -25,7 +25,7 @@ export function FigureDetailsModal({
     setActiveImageIndex(0);
   }, [figure?.id]);
 
-  const images = figure?.imageUrls?.filter(Boolean) || [];
+  const images = Array.isArray(figure?.imageUrls) ? figure.imageUrls.filter(Boolean) : [];
   const hasImages = images.length > 0;
   const activeImage = hasImages ? images[activeImageIndex] || images[0] : null;
 
